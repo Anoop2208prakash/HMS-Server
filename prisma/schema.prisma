@@ -1,0 +1,343 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+// 🔐 Core User Model
+model User {
+  id              String    @id @default(auto()) @map("_id") @db.ObjectId
+  name            String
+  email           String    @unique
+  password        String    // Hashed password
+  role            Role      @default(PATIENT)
+  
+  avatar          String?   @default("")
+  phone           String?
+  address         String?
+  bio             String?   // Bio synchronization for doctor/staff profiles
+
+  createdAt       DateTime? @default(now())
+  updatedAt       DateTime? @updatedAt
+
+  doctorProfile  Doctor?
+  patientProfile Patient?
+  staffProfile   Staff?    
+}
+
+enum Role {
+  ADMIN
+  DOCTOR
+  PATIENT
+  STAFF      
+  PHARMACIST
+  TECHNICIAN 
+}
+
+// 👔 Administrative Staff Specific Data
+model Staff {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  designation String?  
+  department  String?  
+  shift       String?  
+  
+  userId      String   @unique @db.ObjectId
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  sales       Sale[]
+
+  createdAt   DateTime? @default(now())
+  updatedAt   DateTime? @updatedAt
+}
+
+// 🩺 Doctor Specific Data
+model Doctor {
+  id              String   @id @default(auto()) @map("_id") @db.ObjectId
+  specialization String
+  department      String   @default("General Medicine")
+  experience      Int      @default(0)
+  bio             String?
+  
+  userId          String   @unique @db.ObjectId
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  appointments    Appointment[]
+  schedules       DoctorSchedule[]
+
+  createdAt       DateTime? @default(now())
+  updatedAt       DateTime? @updatedAt
+}
+
+// 👤 Patient Specific Data
+model Patient {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  dob           DateTime? 
+  gender        String?
+  bloodType     String?
+  
+  userId        String   @unique @db.ObjectId
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  appointments  Appointment[]
+  medications   Medication[]
+  reports       Report[]      
+  labReports    LabReport[]   
+  vitals        Vitals[]
+  
+  sales          Sale[]
+
+  createdAt      DateTime? @default(now())
+  updatedAt      DateTime? @updatedAt
+}
+
+// 📅 Appointments & Clinical Logic
+model Appointment {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  date           DateTime
+  reason         String?  
+  status         String   @default("PENDING") 
+
+  // 🚀 Clinical Records (Consultation Data)
+  clinicalNotes  String?
+  diagnosis      String?
+  prescriptions  Json?    // Array of objects {medicine, dosage, freq, duration}
+  labTests       Json?    // Array of ordered test names
+  
+  patientId      String   @db.ObjectId
+  patient        Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  
+  doctorId       String   @db.ObjectId
+  doctor         Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  createdAt      DateTime? @default(now())
+  updatedAt      DateTime? @updatedAt
+}
+
+// ---------------------------------------------------------
+// 🧪 LABORATORY MODULE
+// ---------------------------------------------------------
+
+model LabTest {
+  id          String      @id @default(auto()) @map("_id") @db.ObjectId
+  name        String      @unique 
+  category    String      
+  basePrice   Float
+  sampleType  String      
+  description String?
+
+  reports     LabReport[] 
+
+  createdAt   DateTime?   @default(now())
+  updatedAt   DateTime?   @updatedAt
+}
+
+model LabReport {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  
+  patientId     String    @db.ObjectId
+  patient       Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  testId        String    @db.ObjectId
+  test          LabTest   @relation(fields: [testId], references: [id], onDelete: Cascade)
+
+  resultValue   String?   
+  unit          String?   
+  normalRange   String?   
+  notes         String?   
+  
+  status        LabStatus @default(PENDING)
+  reportFile    String?   
+  
+  collectedAt   DateTime? @default(now())
+  completedAt   DateTime?
+  
+  createdAt     DateTime? @default(now())
+  updatedAt     DateTime? @updatedAt
+}
+
+enum LabStatus {
+  PENDING
+  COLLECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+// ---------------------------------------------------------
+// 💊 PHARMACY & INVENTORY MODULE
+// ---------------------------------------------------------
+
+model Medicine {
+  id                String    @id @default(auto()) @map("_id") @db.ObjectId
+  name              String
+  category          String    
+  manufacturer      String?
+  unitPrice         Float
+  minStockLevel    Int       @default(10) 
+  requiresPrescription Boolean @default(false)
+
+  inventory        StockBatch[]
+  saleItems        SaleItem[]
+
+  createdAt        DateTime? @default(now())
+  updatedAt        DateTime? @updatedAt
+}
+
+model StockBatch {
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  batchNumber String    @unique
+  expiryDate  DateTime
+  quantity    Int
+  
+  medicineId  String    @db.ObjectId
+  medicine    Medicine  @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+
+  supplierId  String?   @db.ObjectId
+  supplier    Supplier? @relation(fields: [supplierId], references: [id])
+
+  createdAt   DateTime? @default(now())
+  updatedAt   DateTime? @updatedAt
+}
+
+model Sale {
+  id            String     @id @default(auto()) @map("_id") @db.ObjectId
+  invoiceNo     String     @unique
+  totalAmount   Float
+  taxAmount     Float      
+  discount      Float      @default(0)
+  netAmount     Float
+  paymentMethod String      @default("CASH") 
+
+  patientId     String?    @db.ObjectId
+  patient       Patient?   @relation(fields: [patientId], references: [id])
+
+  staffId       String     @db.ObjectId 
+  staff         Staff      @relation(fields: [staffId], references: [id])
+
+  items         SaleItem[]
+
+  createdAt     DateTime?  @default(now())
+}
+
+model SaleItem {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  quantity   Int
+  unitPrice  Float    
+  totalPrice Float
+
+  saleId     String   @db.ObjectId
+  sale       Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  medicineId String   @db.ObjectId
+  medicine   Medicine @relation(fields: [medicineId], references: [id])
+}
+
+model Supplier {
+  id        String        @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  contact   String?
+  email     String?
+  address   String?
+  
+  batches   StockBatch[]
+
+  createdAt DateTime? @default(now())
+  updatedAt DateTime? @updatedAt
+}
+
+// ---------------------------------------------------------
+// ⚙️ SETTINGS & PROFILE MODULE
+// ---------------------------------------------------------
+
+model HospitalProfile {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  name          String   @default("Anoop Industry Hospital")
+  tagline       String?
+  email         String
+  phone         String
+  address       String
+  website       String?
+  gstNumber     String?
+  logoUrl       String?
+  
+  updatedAt     DateTime @updatedAt
+}
+
+model SystemConfig {
+  id                String   @id @default(auto()) @map("_id") @db.ObjectId
+  currency          String   @default("INR")
+  timeZone          String   @default("Asia/Kolkata")
+  dateFormat        String   @default("DD/MM/YYYY")
+  maintenanceMode   Boolean  @default(false)
+  allowRegistration Boolean @default(true)
+
+  updatedAt         DateTime @updatedAt
+}
+
+model RolePermission {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  role        Role     @unique
+  permissions String[] 
+}
+
+// --- Legacy & Support Models ---
+
+model DoctorSchedule {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  day       String   
+  startTime String   
+  endTime   String   
+  isFullDay Boolean  @default(false)
+
+  doctorId  String   @db.ObjectId
+  doctor    Doctor   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime? @default(now())
+  updatedAt DateTime? @updatedAt
+}
+
+model Medication {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  name      String
+  dosage    String   
+  frequency String   
+  status    String   @default("ACTIVE") 
+  
+  patientId String   @db.ObjectId
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime? @default(now())
+}
+
+model Report {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  title     String   
+  type      String   
+  fileUrl   String   
+  
+  patientId String   @db.ObjectId
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime? @default(now())
+}
+
+model Vitals {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  status        String   @default("Normal")
+  type_info     String   @default("Routine")
+  color         String   @default("normal")
+
+  bloodPressure String?
+  glucose       String?
+  weight        Float?
+  heartRate     Int?     // Used as BPM (Beats Per Minute)
+  temperature   String?  // Fahrenheit or Celsius
+
+  patientId     String   @db.ObjectId
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+
+  createdAt     DateTime? @default(now())
+}
